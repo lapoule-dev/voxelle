@@ -1,12 +1,16 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) lapoule.dev -->
 
-# OpenVDB as the target: what it holds, what "simulating water with VDB" means, and the bricks
+# OpenVDB as the target: what it holds, what "simulating with VDB" means, and the bricks
 
-This study fixes what voxelle has to read, write and compute to live in the
-OpenVDB ecosystem, and in what order. It answers two questions asked of
-the project: can voxelle render the water and clouds that other tools
-simulate, and should it run simulations of its own.
+voxelle is a standalone Rust library meant as an equivalent of OpenVDB:
+sparse grids, the `.vdb` format, the toolkit, and later solvers. This
+study fixes what parity with OpenVDB means, and in what order to reach
+it. It also answers two questions asked of the project:
+
+- what "OpenVDB runs water simulations" actually covers;
+- whether voxelle should read the simulations other tools make, run its
+  own, or both.
 
 **The decision this study builds on:** everything is in Rust, brick by
 brick. Shipped code depends on no C++ OpenVDB: no FFI, no bindings, and no
@@ -129,10 +133,9 @@ Each grid carries an index-to-world map. The registered maps
 All are f64. A voxel's world position is the map applied to its integer
 index, with the voxel centre at the integer index (`doc/doc.txt`).
 
-For voxelle, the map is the **local frame**. A tile's f64 origin and the
-map together are the rebasing that tuile's rule asks for: f64 until the
-switch to the local frame, then f32. The tree stays in integer index
-space.
+For voxelle, the map is the **local frame**. World positions are f64 up
+to the map, and f32 is used only relative to it (§6). The tree stays in
+integer index space.
 
 ### 1.4 Metadata
 
@@ -220,10 +223,10 @@ between two frames, sub-frame motion blur and retiming are the reader's
 business, done with the velocity grid. Renderers do this when they
 motion-blur a VDB with its `vel` grid.
 
-That is the gap voxelle is built for (`README.md`: "time as a native
-dimension"). The time axis is the sequence. A frame is an immutable
-version. Frames share structure where their trees are equal. Sub-frame
-values come from advection by the velocity grid (§5).
+For parity, voxelle reads a sequence as what it is, files, and evaluates
+between frames with the same tools OpenVDB offers: advection by the
+velocity grid (B9, §5.2). A native time axis, with frames as immutable
+versions that share structure, belongs with tiling, later (§10).
 
 ### 1.9 NanoVDB
 
@@ -233,7 +236,7 @@ its min, max, average and standard deviation. Its FAQ lists CUDA, OpenCL, OpenGL
 OptiX, Vulkan, HLSL and GLSL, says WebGL support is in progress, and
 describes a static topology. Those three points are *(unread)*: the FAQ
 page refused automated fetches. No WebGPU/WGSL support is mentioned. It is
-what voxelle's `compact()` layout (step 5) is modelled on. It is a
+what voxelle's linear GPU layout (§6) is modelled on. It is a
 separate format, `.nvdb`. Reading `.nvdb` is not on the plan: `.vdb` is
 what producers write.
 
@@ -246,9 +249,9 @@ what producers write.
    official reader.
 2. **Write** `.vdb` that the official tool reads back to the same values.
    This is justified for three reasons:
-   - voxelle *produces* grids: advected sub-frames, resampled tiles, and
-     later simulation output. Those must be readable by Blender, Houdini
-     and renderers.
+   - voxelle *produces* grids: filtered, resampled or advected grids,
+     and later simulation output. Those must be readable by Blender,
+     Houdini and renderers.
    - The writer is how test fixtures are made small and exact, instead of
      committing large third-party files.
    - Round trips (write → official `vdb_print`/Python reader → compare)
@@ -257,8 +260,8 @@ what producers write.
    The writer comes after the reader, with zip and no compression first,
    then Blosc (LZ4 *compression* is in the same Rust crate).
 3. **Model** grids as OpenVDB does: a named grid with a class, a vector
-   type, a transform and metadata, over a tree. That model is the tile
-   layer, not the tree core (step 2).
+   type, a transform and metadata, over a tree. That model is a layer
+   above the tree core, which stays index-space only (step 2).
 
 ## 3. "Simulating water with VDB": what the library provides, and what it does not
 
@@ -281,7 +284,7 @@ discussion of a paper that compares itself to OpenVDB
 | Keeping the level set a distance field | `LevelSetTracker.h` (narrow-band tracking, "the building-block for most level set computations that involve dynamic topology"), `FastSweeping.h` (Eikonal re-distancing, fog↔SDF, extension of a field off the surface) | |
 | Surface from particles | `ParticlesToLevelSet.h` ("too noisy and blobby" without `LevelSetFilter` post-processing, by its own note) | the usual way a FLIP result becomes a renderable surface |
 | Advecting density or velocity | `VolumeAdvect.h`: semi-Lagrangian SEMI, MID, RK3, RK4, MacCormack, BFECC, with CLAMP/REVERT limiters, collocated or staggered velocity | smoke and cloud advection |
-| Flow around an obstacle without simulating | `PotentialFlow.h` (Laplace's equation; "a global wind field around the collider") | useful for wind around terrain |
+| Flow around an obstacle without simulating | `PotentialFlow.h` (Laplace's equation; "a global wind field around the collider") | wind around obstacles |
 | Level of detail | `MultiResGrid.h` ("intended as a means to efficiently compute LoD levels for applications like rendering") | |
 | Scripted per-voxel kernels | OpenVDB AX (`vdb_ax`) | a language of its own; not a target |
 
@@ -358,157 +361,165 @@ From the manual's source,
   (<https://jangafx.com/software/embergen/download/free-vdb-animations>).
   Sizes range from 59 MB (*Small Camp Fire*, 200 frames) to 6.6 GB. *Simple
   Fire* is 64.7 MB for 101 frames, and the *Cloud Pack* is 104 MB for 10
-  variations. These are the animated test sequences for the time layer.
+  variations. These are the animated test sequences: sequence reading, and advection between frames (B9).
 - Pure-Rust fluid solvers, for completeness (crates.io metadata read):
   - `salva3d` (Apache-2.0) is particle-based, SPH-style, not FLIP.
   - `blub` (MIT) is a wgpu FLIP/APIC experiment, not a library.
   - No mature pure-Rust FLIP crate was found.
 
-## 5. Water: import, simulate, or both
+## 5. Simulations: import first, then the bricks, then solvers
 
-Two different things are called "water" here, and they must not be
-mixed:
+### 5.1 What a simulation looks like in `.vdb`
 
-- **Surface water**: sea, lakes, rivers seen on the globe. This is
-  tuile's ground contract (water bodies, tuile-ground #176): a shader on a
-  surface, waves as a procedural or spectral displacement. **No voxels.**
-  voxelle is not involved, and nothing here changes that.
-- **Volume water**: a splash, a wave breaking on a rock, a waterfall, a
-  flooded street in a film shot. This is a level set (the liquid surface,
-  `GRID_LEVEL_SET`), usually with a velocity grid (`vel`, often
-  staggered), sometimes with foam, spray or whitewater as points or a fog
-  grid. It is 3D, time-varying, and produced by a simulator.
+- **A liquid** (splash, wave, waterfall) is a level set (`GRID_LEVEL_SET`,
+  the liquid surface). It usually comes with a velocity grid (`vel`, often
+  staggered), and sometimes with foam, spray or whitewater as points or as
+  a fog grid.
+- **Smoke, fire and simulated clouds** are fog volumes (`density`, and
+  `temperature` or `flame`) with a `vel` grid.
+- **An authored cloud** is one static density grid, often at several
+  resolutions; the production cloud data set of §7.2 is one.
+- **In every case**, an animation is one file per frame (§1.8).
 
-### 5.1 Option A: voxelle imports and renders simulations made elsewhere
+### 5.2 Stage A: read and evaluate simulations made elsewhere
 
-**What is needed**:
+This is what a library equivalent to OpenVDB must do before anything
+else. It is also what every consumer of a simulation cache needs:
 
-1. A `.vdb` reader.
-2. Grids with class and transform.
-3. A sequence as a time axis, with frames as immutable versions.
-4. Trilinear and quadratic sampling, and the gradient (normal = ∇φ/|∇φ|).
-5. Narrow-band-aware **sphere tracing** of the level set: march by φ
-   itself, which is a distance. The empty space between nodes is skipped
-   with the per-node min/max.
-6. For sub-frame instants, one of two methods:
-   - advect the frame-*n* level set by its velocity over Δt
-     (semi-Lagrangian, as `VolumeAdvect`/`LevelSetAdvect` do);
+1. a `.vdb` reader (B1);
+2. grids with class and transform (B0);
+3. a sequence read as files, one grid set per frame;
+4. trilinear and quadratic sampling, and the gradient, which gives a level
+   set's normal as ∇φ/|∇φ| (B2, B3);
+5. per-node min/max (B4), which lets a ray skip empty space. A level set
+   can then be sphere-traced, marching by φ itself, which is a distance.
+6. values between frames, by one of two methods:
+   - advect the frame-*n* grid by its velocity over Δt (semi-Lagrangian,
+     B9);
    - blend the two neighbouring frames, each advected towards the
      instant: forward from *n*, backward from *n+1*.
 
    Linearly blending two level sets of different topology makes holes
    and ghosts. Blending after advection does not, to first order.
-7. The GPU layouts, for real time.
+7. optionally, a mesh from the level set (B8) for hosts that want
+   triangles.
 
-Optionally, extract a mesh (marching cubes or dual contouring) for hosts
-that want triangles.
+- **Cost:** B0–B4 and B9.
+- **Risk:** low. Every brick has an exact oracle (the official reader, the
+  official samplers, `vdb_tool`), and the inputs are real files.
 
-- **Cost**: about the bricks B0–B5 and B8 of §8, and the time layer
-  (step 4). These are needed anyway, for clouds and for any import.
-- **Risk**: low. Every brick has an exact oracle (the official reader, the
-  official samplers and `vdb_tool`), and the inputs are real files.
-- **What it gives**: Houdini- or Blender-quality water in a voxelle scene,
-  on every target. On the web, the sequence streams as tiles of frames.
+### 5.3 Stage B: the toolkit
 
-### 5.2 Option B: voxelle runs its own simulation
+These are the bricks of §8 in the agreed order. Each one is a capability
+OpenVDB has, has its own value with no solver on top, and is checked
+against its OpenVDB counterpart:
 
-A usable liquid solver is, in order:
+- filters and morphology;
+- resampling and CSG;
+- particles and meshes ↔ level sets;
+- level set and volume advection;
+- Poisson and potential flow.
+
+### 5.4 Stage C: solvers (brick B12)
+
+A grid liquid solver (FLIP/PIC) is, in order:
 
 1. particle seeding and reseeding;
-2. P2G transfer;
-3. gravity and forces;
-4. boundary conditions against solids (from terrain, or meshes via
-   mesh→level set);
-5. pressure projection (PCG on the liquid's active voxels, free-surface
-   Dirichlet condition, ghost-fluid treatment at the surface);
-6. G2P transfer with the FLIP/PIC blend;
+2. particle → grid transfer;
+3. forces;
+4. boundary conditions against solids (colliders as level sets, from
+   meshes by B8);
+5. pressure projection: PCG on the liquid's active voxels (B10), with the
+   free-surface Dirichlet condition and ghost-fluid treatment;
+6. grid → particle transfer with the FLIP/PIC blend;
 7. particle advection;
-8. surface reconstruction (particles → level set, filter, re-distance);
+8. surface reconstruction: particles → level set (B7), filter (B5),
+   re-distance (B9);
 9. time-step control (CFL);
 10. viscosity and surface tension, if wanted.
 
-Each piece rests on bricks B1–B11 of §8.
+A smoke solver reuses steps 3, 5 and 9 with volume advection (B9) instead
+of particles. A shallow-water (heightfield) solver is a different, 2.5D
+family, much cheaper.
 
-- **Cost**: large. The building blocks alone are the bulk of §8. The
-  solver on top is months of work to reach the quality of the
-  established solvers, mostly in tuning and validation, not in code.
-- **Risk**: high. There is no bit-exact oracle for a simulator as a whole:
-  two correct solvers diverge after a few steps. Validation is by physical
-  tests (dam break, standing wave, volume conservation, Enright-like
-  advection) and comparisons of statistics, not equality.
-- **Where it would run**: on the CPU, the browser and a phone can afford
-  small domains (a few 10⁵ active voxels) at interactive rates, at best.
-  Real-time water at film quality is not available on a phone from any
-  engine. The browser-scale options are a heightfield or shallow-water
-  solver (2.5D) or a GPU compute solver, which WebGL2 does not have.
-- **What it gives**: water reacting to a scene that was not known in
-  advance (a track's terrain, a user's interaction). For a film shot,
-  option A with a scene exported to a simulator gives more for less.
+**The generic frame for any solver in voxelle:**
 
-### 5.3 Recommendation
+1. **A CPU reference first**:
+   - deterministic: same inputs, same bytes, native and wasm, single- or
+     multi-threaded;
+   - built only from the bricks, so every step under it already has an
+     OpenVDB oracle.
+2. **A physical validation bench.** Two correct solvers diverge after a few
+   steps, so a whole simulator has no bit-exact oracle. The bench runs
+   standard cases with stated tolerances:
+   - dam break: front position against time;
+   - hydrostatic tank at rest: velocity stays below ε;
+   - standing wave: period;
+   - volume or mass conservation;
+   - Enright-like advection;
+   - divergence after projection.
 
-**Both, by stages, with A first and B as a decision taken later on
-evidence.**
+   It also compares statistics with a reference simulator's export on the
+   same scene (Blender Mantaflow is free and writes `.vdb`, §4.2).
+3. **An optional GPU port**, measured against the CPU reference. Where the
+   operations are deterministic it must match bit for bit; otherwise
+   within the tolerance of the physical bench.
 
-1. **A, now.** Reader, grids, sequences, sampling and gradient, sphere
-   tracing, sub-frame advection, GPU layouts. This is the same path as
-   clouds and any other imported volume. Nothing in it is speculative.
-2. **The building blocks of B, in the order of §8.** Each brick has its own
-   value even with no solver on top: mesh→level set to bring terrain or
-   buildings in as colliders; filters; level set advection to animate an
-   imported surface; Poisson to build divergence-free wind around terrain
-   (`PotentialFlow`). Each one has an oracle in `vdb_tool` or the library.
-3. **A solver (B) only when 1 and 2 are solid**, and only after one
-   question is answered: which scene needs water that a simulator run
-   offline cannot give? The answer decides what to build:
-   - a FLIP/PIC liquid, CPU first, for a film or a desktop;
-   - or a shallow-water/heightfield solver, for interactive water on
-     every target.
+- **Cost:** large. The bricks under it are the bulk of §8. Bringing the
+  solver itself to the quality of the established ones is months of work,
+  mostly tuning and validation, not code.
+- **Risk:** high, because of the missing whole-simulator oracle.
+- **Where it runs:** on a CPU, a browser or a phone can afford small
+  domains (a few 10⁵ active voxels) at interactive rates, at best. Larger
+  domains at interactive rates need a GPU compute path, which WebGPU and
+  native have and WebGL2 does not.
 
-   This study does not answer that question. It only shows that the bricks
-   are the same either way.
+**Open question for Laurent, not settled here:** which uses voxelle targets
+decides whether B12 is built, and as which family:
 
-## 6. Clouds
+- reading and processing other tools' simulations only (stages A and B);
+- a FLIP/PIC liquid and smoke for offline or desktop use;
+- an interactive shallow-water solver that runs on every target.
 
-### 6.1 What a cloud volume is in VDB
+The bricks are the same for all three.
 
-A fog volume (`GRID_FOG_VOLUME`, f32, often written as half) of density,
-or of water content scaled to a density. A simulated cloud has a `vel`
-grid, and sometimes `temperature`. An **authored** cloud (a modelled
-cumulus, the public production cloud data set of §7.2) is one static
-density grid at several resolutions. A **simulated** cloud sequence is
-one file per frame, like smoke.
+### 5.5 Clouds and weather
 
-### 6.2 How it fits tuile's cloud plan
+A cloud volume is a fog volume, so stages A and B apply unchanged:
+density, an optional `vel` grid, sequences, advection by a wind field
+(B9), and per-node statistics for skipping empty space. A wind field
+around relief is potential flow (B11). Microphysics and atmospheric
+solvers are weather models, and are out of scope for a sparse-grid
+library.
 
-tuile's study (`docs/explorations/volumetric-clouds.md`) puts its first
-form in 2.5D: a weather map, profiles and noise, ray-marched (§3.2 there).
-The voxel form comes later, as "a later form of the same field" (its §5.4
-"volume form" and PR 8, "richer data"). That order stays. voxelle is not
-needed for the analytic field and should not delay it. What voxelle gives
-tuile's `CloudSource`, when the volume form comes:
+## 6. Requirements on the library itself: everywhere
 
-| tuile needs | voxelle provides |
-|---|---|
-| a 3D density (or water content) field, tiled, streamed and evicted like tiles | a tile: a tree, an f64 origin and a local frame (step 4), with a `.vdb` reader for authored and simulated clouds |
-| an hour axis with interpolation and advection by wind, deterministic (its §5.5) | the time layer: frames as immutable versions, sub-frame values by semi-Lagrangian advection in a velocity field. That field is the wind from the profiles, or the `vel` grid of a sequence, applied in closed form from the frame time with no frame-to-frame accumulation. Same inputs, same bytes on native and wasm. |
-| empty-space skipping and LOD for the march | per-node min/max/average and the reduction (step 4), as NanoVDB keeps per node |
-| GPU residency in the budget's "bricks" class (tuile's budget study, §3) | the two layouts of step 5. The linear buffer serves WebGPU and native. The atlas of 8³ bricks in a 3D texture plus an indirection texture serves WebGL2, which has `sampler3D` and no storage buffers. Both are a set of bricks of fixed size, which is what the budget's pool counts. |
-| determinism, no GPU in the core, wasm | the core rules, unchanged |
+voxelle is meant to run wherever its users run: in the browser (wasm,
+WebGL2 or WebGPU), on desktop, on mobile, in a headset, and offline on a
+server. That puts four rules on the library:
 
-### 6.3 Should voxelle simulate clouds
+- **The core has no GPU, no async runtime and no heavy dependency, and it
+  compiles to `wasm32-unknown-unknown`.** Every brick is CPU code a browser
+  can run. Every dependency is pure Rust and wasm-capable (§7.4); a brick
+  that cannot meet this is flagged before it is written.
+- **Determinism.** The same inputs give the same bytes on every target.
+  Time-dependent operations (advection, sub-frame values) are closed-form
+  functions of the frame time, never accumulated frame to frame. This is
+  what makes results comparable across targets, and tests exact.
+- **f64 for world positions, f32 only after the local frame.** The
+  transforms are f64 (§1.3). Positions relative to a grid's transform can
+  be f32. The tree itself stays in integer index space.
+- **Two GPU layouts, as optional layers outside the core:**
+  1. a linear buffer of the tree (`compact()`), NanoVDB-like, for storage
+     buffers and compute (WebGPU, native);
+  2. an atlas of 8³ bricks in a 3D texture plus an indirection table, for
+     APIs with `sampler3D` but no storage buffers or compute (WebGL2).
 
-**No, not as such.** Clouds in tuile come from forecasts and observations
-(the provider contract, §8 of tuile's study), and their motion is
-advection by the forecast wind. That is brick B9 (volume advection) and
-nothing more. A cloud microphysics or atmospheric solver is a weather
-model; it is out of scope for an engine. Two bricks of §8 still help
-clouds:
-
-- `PotentialFlow`-style wind around terrain (B10, Poisson), to make
-  orographic clouds hug relief;
-- noise-driven detail at render time, which is tuile's medium, not
-  voxelle.
+  Both use the same offsets, are read in WGSL and GLSL, and are checked
+  against a CPU reference of the decoding. Both are pools of fixed-size
+  bricks, so a host can bound GPU memory by counting bricks. The layouts
+  are a static upload of a grid; streaming bricks in and out belongs with
+  tiling, later (§10).
 
 ## 7. Test data and licences
 
@@ -557,7 +568,7 @@ container, from a script in the repository.
 ### 7.3 Animated sequences
 
 The JangaFX packs (CC0, §4.3), *Simple Fire* or *Small Camp Fire*, test the
-time layer: one file per frame, changing topology, velocity grids.
+reading of sequences and advection between frames: one file per frame, changing topology, velocity grids.
 
 ### 7.4 Rust crates for the I/O path
 
@@ -639,21 +650,34 @@ Sizes are estimates of Rust lines with tests, for planning only.
 | **B9** | **Advection and re-distancing**: semi-Lagrangian volume advection (SEMI/MID/RK3/RK4/MacCormack/BFECC, limiters, staggered), level set advection (HJWENO5 + TVD-RK) with narrow-band tracking and re-initialisation, fast sweeping (fog↔SDF, field extension) | B3, B5 | 2–3 k | medium–high (tracking, stability, band rebuild) | `vdb_tool -enright` (the standard level set advection benchmark); `tools::VolumeAdvection`, `LevelSetAdvection`, `fogToSdf` through a driver | per step ε against the oracle. Enright test: volume loss and shape error within the oracle's own figures. Deterministic: same bytes native and wasm. |
 | **B10** | **Poisson solver**: Laplacian matrix on the active voxels, Dirichlet/Neumann boundaries, PCG with Jacobi / incomplete Cholesky, on an **established sparse linear-algebra crate** (§7.5) if one fits; otherwise the reason it does not, and a reviewed decision before writing one | B0 (+ B3 for the boundary gradient) | 0.8–1.2 k of glue | medium (preconditioner quality, convergence on large domains) | `tools::poisson::solveWithBoundaryConditionsAndPreconditioner`; `vdb_tool` has no Poisson action, so a driver; "Remove Divergence" for the projection | residual below the oracle's tolerance; solution ε; divergence after projection ≤ the oracle's |
 | **B11** | **Potential flow**: divergence-free wind around a collider level set (Laplace + Neumann) | B10, B5 | 0.4 k | low once B10 holds | `tools::PotentialFlow` through a driver | ε against the oracle |
-| **B12** | **Liquid solver** (FLIP/PIC, or shallow water: §5.3 decides) | B2–B10 | 4–8 k + validation | **high**: no bit-exact oracle | physical tests (dam break, volume conservation, standing wave) and statistics against a reference simulator's export (Blender Mantaflow, a free producer, on the same scene) | to be written when §5.3's question is answered |
+| **B12** | **Solvers**: FLIP/PIC liquid, smoke, or shallow water, depending on the uses decided (§5.4) | B2–B11 | 4–8 k + validation | **high**: no bit-exact oracle | the physical validation bench of §5.4, and statistics against a reference simulator's export on the same scene | CPU reference deterministic across targets; every bench case within its stated tolerance; an optional GPU port measured against the CPU reference |
 
-**Proposed order**, with the dependencies and the products that need them:
+**Proposed order.** The priority is what unblocks the most later bricks
+and what tests best; the sequence follows the dependencies.
 
-1. **B0 → B1 → B2 → B4**, then the time layer and GPU layouts (steps 4–5).
-   This is option A and the clouds' volume form. **B0 and B1 are steps 2
-   and 3 of the plan and start now.**
-2. B3 → B1w → B6 (gradients for normals and sphere tracing; writing for
-   round trips and exports).
-3. B9 (sub-frame advection of imported sequences; cloud advection).
-4. B5 → B7 → B8 (the level set toolkit; colliders from meshes and terrain).
-5. B10 → B11 (projection; wind around terrain).
-6. B12, only on the §5.3 decision.
+| Rank | Brick | Why there |
+|---|---|---|
+| 1 | B0 values and grids | every brick needs it |
+| 2 | B1 reader | gives every later brick real inputs and the bit-exact comparison with OpenVDB; the best-tested brick |
+| 3 | B2 sampling | used by B3, B6, B7 and B9; exact oracle |
+| 4 | B1w writer | lets every later oracle run on files voxelle wrote (small, exact fixtures); round trips test B1 from the other side |
+| 5 | B4 statistics and multi-resolution (OpenVDB's sense: per-node statistics, `MultiResGrid` levels) | small, exact oracle; needed by the GPU layout and ray skipping |
+| 6 | B3 differential operators | used by B5, B8, B9 and B10 |
+| 7 | B6 resampling, CSG | depends only on B2; exact oracle for min/max operations |
+| 8 | B5 filters and morphology | used by B7, B8, B9 and B11 |
+| 9 | B9 advection, re-distancing | used by sequences and B12; the Enright benchmark is a standard oracle |
+| 10 | B7 particles → level set | needs B5; used by B12 |
+| 11 | B10 Poisson | used by B11 and B12; starts with the `faer` wasm check |
+| 12 | B11 potential flow | small once B10 holds |
+| 13 | B8 mesh ↔ level set | highest risk, and fewer bricks depend on it (colliders for B12, meshing); can move earlier if a use needs meshes |
+| 14 | B12 solvers | only once the uses are decided (§5.4) |
 
-Nothing beyond B0 and B1 starts before that order is agreed.
+The GPU layout (§6) is an optional layer over B0 and B4. It can follow
+rank 5 without waiting for the rest of the toolkit. Tiling, native time and
+streaming are not in this order (§10).
+
+**B0 and B1 are steps 2 and 3 of the plan and start now.** Nothing beyond
+them starts before this order is agreed.
 
 ## 9. Risks that apply everywhere
 
@@ -661,7 +685,7 @@ Nothing beyond B0 and B1 starts before that order is agreed.
   the specification. Reading them for the byte layout is fine: Apache-2.0,
   and a format is not code. Every brick is written from the format and the
   algorithms' published descriptions, never transcribed from OpenVDB's
-  source (tuile's rule 4). Where a literal port is ever unavoidable, it is
+  source. Where a literal port is ever unavoidable, it is
   marked with Apache-2.0 attribution and a `NOTICE` entry.
 - **Malformed files.** OpenVDB 14 fixed out-of-bounds reads reported in its
   own point reader (`doc/changes.txt`, 14.0.0, "Security Fixes"). A web
@@ -670,5 +694,18 @@ Nothing beyond B0 and B1 starts before that order is agreed.
 - **Exactness against a moving reference.** The oracle image pins an
   OpenVDB version (14.0.0) by digest. Moving it is a reviewed change.
 - **The bricks' size.** §8 is close to the library's own toolkit. The
-  order puts the parts every product needs first, and each brick can stop
-  being worth it on its own.
+  order puts first the bricks that unblock the most others, and each
+  brick is useful on its own.
+
+## 10. Later: tiling, native time and integration
+
+These are out of the current order. They are neither designed nor
+estimated here, and are taken up when tiling and volumetric 3D Tiles come
+up:
+
+- a tile layer: a tree, an f64 origin and a local frame per tile;
+- a native time axis, with frames as immutable versions that share
+  structure, tied to tiles;
+- tile formats, volumetric 3D Tiles, and streaming bricks in and out of
+  the GPU layouts;
+- compatibility with tuile.
