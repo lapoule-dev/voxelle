@@ -183,9 +183,11 @@ are:
 - one block for the whole buffer (`blocksize = inBytes`);
 - one thread.
 
-A 512-voxel f32 leaf is therefore one Blosc-1 frame: a 16-byte header, the
-byte-shuffled data, and one LZ4 block (or the raw bytes, if compression
-did not pay). A Rust reader needs three things for it, none of them in C:
+A 512-voxel f32 leaf is therefore one Blosc-1 frame holding one block: a
+16-byte header, then the byte-shuffled data as LZ4 streams. Depending on the
+Blosc version that wrote it, the block may be split into one stream per
+byte of the type, and it may be stored raw when compression did not pay
+(header flags; to be confirmed on real files in step 3). A Rust reader needs three things for it, none of them in C:
 LZ4 block decompression (an established pure-Rust crate, `lz4_flex`), the
 unshuffle (a transpose of bytes), and the header. From 14.0, OpenVDB
 vendors Blosc into the library ("Blosc is no longer an external
