@@ -676,6 +676,9 @@ The GPU layout (§6) is an optional layer over B0 and B4. It can follow
 rank 5 without waiting for the rest of the toolkit. Tiling, native time and
 streaming are not in this order (§10).
 
+From B2 to B9, each brick's acceptance also includes the cut, apply and
+glue test of §10.2.
+
 **B0 and B1 are steps 2 and 3 of the plan and start now.** Nothing beyond
 them starts before this order is agreed.
 
@@ -699,9 +702,12 @@ them starts before this order is agreed.
 
 ## 10. Later: tiling, native time and integration
 
-These are out of the current order. They are neither designed nor
-estimated here, and are taken up when tiling and volumetric 3D Tiles come
-up:
+Tiling is a goal to keep in view, not the goal of the current work.
+
+### 10.1 Out of the current order
+
+These are neither designed nor estimated here. They are taken up when
+tiling and volumetric 3D Tiles come up:
 
 - a tile layer: a tree, an f64 origin and a local frame per tile;
 - a native time axis, with frames as immutable versions that share
@@ -709,3 +715,23 @@ up:
 - tile formats, volumetric 3D Tiles, and streaming bricks in and out of
   the GPU layouts;
 - compatibility with tuile.
+
+### 10.2 What the current bricks must allow
+
+This lists no design, only the constraints that keep tiling possible later
+without rewriting B0–B12. Each claim was checked against the core of PR #1
+and the format.
+
+| Requirement | Already guaranteed | Missing, and where it goes |
+|---|---|---|
+| **Cut and glue on exact index bounds.** A grid splits into pieces over boxes of integer indices and joins back bit-exactly. | The tree lives in `i32` index space, and node origins are powers of two. A box aligned on leaves (8) or lower nodes (128) moves whole nodes, with no voxel copy. Every piece of one grid has the same shape and background, which gluing needs. | No clip, copy or merge by box yet: this is B6, which must take half-open boxes (each voxel owned by exactly one piece). Pieces must share the background and the tree shape; B6 checks both. |
+| **World transform in f64, shared by the pieces.** | B0 puts the maps in f64 (§1.3). | A piece must be described as *the grid's map plus an integer index offset*, never as a new f64 map re-derived per piece. Then pieces are exact relative to each other. B0's API exposes index offsets for this. This works for every map, the frustum included, because the offset is applied in index space before the map. |
+| **Operators work on a region with a neighbourhood margin.** | Nothing yet (B2–B9 are not written). | Every operator declares its stencil radius:<br>• 1 for trilinear sampling and central differences;<br>• 3 for WENO5;<br>• the kernel width for filters;<br>• for advection, bounded by the maximum speed × Δt.<br>Each one reads from one region and writes another, so a piece plus its margin gives the same result as the whole grid. **Not true for every operator:** Poisson (B10) is global. Tiled, it needs a decomposition with repeated exchanges, not a fixed margin. B10 records that and keeps a whole-grid path. |
+| **Per-node statistics computed by pieces and aggregated.** | Nothing yet (B4). | Store mergeable quantities, not results: min, max, count, sum, and sum of squares (or a pairwise moment merge) instead of a stored mean and σ. Merging follows tree order, so the result does not depend on how the grid was cut. A node wholly inside a piece gets the same statistics as in the whole grid. |
+| **`.vdb` read and write by pieces.** | The format allows it. Grids carry their own byte offsets (§1.5, the header's grid-offsets flag in `Archive.cc`), so one grid can be read without the others. Each compressed buffer is prefixed by its byte count, and a negative count means stored raw (`Compression.cc`), so a buffer outside a box can be skipped without being decoded. OpenVDB itself reads a leaf's buffers clipped to a box (`LeafNode::readBuffers(is, bbox)`). | B1 reads from a byte source with seeks (a byte range, not a whole file in memory), and takes an optional box: topology is read whole, and buffers outside the box are skipped. The writer (B1w) writes any grid, so a piece can be written as a grid of its own; one file per piece or several grids per file are both valid `.vdb`. |
+| **No global state; readable from many threads.** | Yes, in PR #1: no global state, `Tree: Send + Sync`, and many `Accessor`s on one `&Tree`, as tested by `a_tree_is_send_sync_and_readable_from_many_threads`. An accessor has its own cache, so there is one per thread, as in OpenVDB. Nodes are `u32` indices into arenas, so a piece's tree moves or clones as flat arrays. | Every brick keeps this: no global registry, no thread-local state, and determinism independent of the thread count. Each level arena of one piece is capped at 2³² nodes, which is far above a sensible piece size. |
+
+**One test, added to each brick's acceptance from B2 to B9**, that makes
+these requirements checkable: cut a grid into pieces, apply the operation
+to each piece with its declared margin, glue the pieces back, and compare
+with the operation on the whole grid. The result must be bit-exact.

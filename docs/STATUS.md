@@ -27,7 +27,10 @@ against OpenVDB as the oracle.
    samples are downloaded with pinned SHA-256s, never committed.
 3. Then the bricks of §8 of the study, in the agreed order, with the GPU
    layout as an optional layer after B4. Tiling, native time and
-   integration are later (§10 of the study).
+   integration are later (§10.1 of the study). The current bricks must
+   still allow them (§10.2): each brick from B2 to B9 is tested to give
+   the same bytes when the grid is cut into pieces with margins, processed
+   and glued back.
 
 ## Decisions waiting for Laurent
 
