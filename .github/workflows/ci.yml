@@ -13,10 +13,12 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # Self-hosted runners (tuile's prebuilt CI image) for the repository's own
+    # branches; a fork's pull request runs on a GitHub-hosted runner.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'voxelle-linux' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
