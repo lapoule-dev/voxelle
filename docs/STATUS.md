@@ -13,6 +13,7 @@ against OpenVDB as the oracle.
 | Step | PR | State |
 |---|---|---|
 | 0 — sparse core tree | #1 `feat/core-tree` | ready for review. On `stl-builder-k8s` at 0dbc637: fmt, test, clippy and wasm green, 13/13 mutants caught. Not merged. |
+| CI on the `voxelle-linux` runners | #3 `ci/voxelle-linux` | green on `voxelle-linux` (rustc 1.100.1, the prebuilt image) |
 | 1 — study: OpenVDB as the target | #2 `docs/vdb-target` (`docs/01-vdb-target.md`) | ready for review |
 
 ## Next, in order
@@ -48,17 +49,10 @@ against OpenVDB as the oracle.
   - reading and processing other tools' simulations only;
   - FLIP/PIC liquid and smoke;
   - interactive shallow water.
-- **CI runner for this repository.** GitHub's hosted runners are blocked
-  ("account is locked due to a billing issue"). The self-hosted
-  `tuile-linux` scale set is registered for another repository only, and
-  the organisation's Default runner group refuses public repositories.
-  The options:
-  1. Extend the scale set to the organisation: register it at org level,
-     and allow public repositories in its runner group, or give it a
-     dedicated group.
-  2. Add a second scale set for voxelle.
-  3. Keep the BuildKit builder (`scripts/test-on-builder.sh`), which is
-     what proves the PRs today.
+- **CI for #1.** CI now runs on the `voxelle-linux` runners (#3, stacked
+  on #1): green on #3 and #2. #1's own check still names the blocked
+  hosted runner, so it stays red until #3's commit is in it, either by
+  merging #3 into `feat/core-tree` or by folding it into #1.
 
 ## Measurements
 
