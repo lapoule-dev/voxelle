@@ -225,8 +225,9 @@ motion-blur a VDB with its `vel` grid.
 
 For parity, voxelle reads a sequence as what it is, files, and evaluates
 between frames with the same tools OpenVDB offers: advection by the
-velocity grid (B9, §5.2). A native time axis, with frames as immutable
-versions that share structure, belongs with tiling, later (§10).
+velocity grid (B9, §5.2). Beyond parity, voxelle has a native time axis:
+frames as immutable versions sharing structure, and evaluation at any
+instant (§9).
 
 ### 1.9 NanoVDB
 
@@ -519,7 +520,7 @@ server. That puts four rules on the library:
   against a CPU reference of the decoding. Both are pools of fixed-size
   bricks, so a host can bound GPU memory by counting bricks. The layouts
   are a static upload of a grid; streaming bricks in and out belongs with
-  tiling, later (§10).
+  tiling, later (§11).
 
 ## 7. Test data and licences
 
@@ -652,37 +653,135 @@ Sizes are estimates of Rust lines with tests, for planning only.
 | **B11** | **Potential flow**: divergence-free wind around a collider level set (Laplace + Neumann) | B10, B5 | 0.4 k | low once B10 holds | `tools::PotentialFlow` through a driver | ε against the oracle |
 | **B12** | **Solvers**: FLIP/PIC liquid, smoke, or shallow water, depending on the uses decided (§5.4) | B2–B11 | 4–8 k + validation | **high**: no bit-exact oracle | the physical validation bench of §5.4, and statistics against a reference simulator's export on the same scene | CPU reference deterministic across targets; every bench case within its stated tolerance; an optional GPU port measured against the CPU reference |
 
-**Proposed order.** The priority is what unblocks the most later bricks
-and what tests best; the sequence follows the dependencies.
+**Proposed order**, with the time axis (§9) inserted. The priority is what
+unblocks the most later bricks and what tests best; the sequence follows
+the dependencies.
 
 | Rank | Brick | Why there |
 |---|---|---|
 | 1 | B0 values and grids | every brick needs it |
 | 2 | B1 reader | gives every later brick real inputs and the bit-exact comparison with OpenVDB; the best-tested brick |
-| 3 | B2 sampling | used by B3, B6, B7 and B9; exact oracle |
-| 4 | B1w writer | lets every later oracle run on files voxelle wrote (small, exact fixtures); round trips test B1 from the other side |
-| 5 | B4 statistics and multi-resolution (OpenVDB's sense: per-node statistics, `MultiResGrid` levels) | small, exact oracle; needed by the GPU layout and ray skipping |
-| 6 | B3 differential operators | used by B5, B8, B9 and B10 |
-| 7 | B6 resampling, CSG | depends only on B2; exact oracle for min/max operations |
-| 8 | B5 filters and morphology | used by B7, B8, B9 and B11 |
-| 9 | B9 advection, re-distancing | used by sequences and B12; the Enright benchmark is a standard oracle |
-| 10 | B7 particles → level set | needs B5; used by B12 |
-| 11 | B10 Poisson | used by B11 and B12; starts with the `faer` wasm check |
-| 12 | B11 potential flow | small once B10 holds |
-| 13 | B8 mesh ↔ level set | highest risk, and fewer bricks depend on it (colliders for B12, meshing); can move earlier if a use needs meshes |
-| 14 | B12 solvers | only once the uses are decided (§5.4) |
+| 3 | B2 sampling | used by T3, B3, B6, B7 and B9; exact oracle |
+| 4 | T1 shared arenas | changes the core's storage, so it is cheapest before more bricks build on the arenas (B4's per-node statistics will live in arenas too). It is judged by its own bench before anything else depends on it. |
+| 5 | T2 versions and deltas | small; tests T1 from the outside |
+| 6 | T3 sequences and `at(t)` | needs B2; it is the time axis's user-facing brick |
+| 7 | T4 `.vdb` sequences | needs B1 and T3; the first real use of the sharing, measured on a real sequence |
+| 8 | B1w writer | lets every later oracle run on files voxelle wrote (small, exact fixtures); round trips test B1 from the other side |
+| 9 | B4 statistics and multi-resolution (OpenVDB's sense: per-node statistics, `MultiResGrid` levels) | small, exact oracle; needed by the GPU layout and ray skipping. Its arenas are T1's blocks from the start. |
+| 10 | B3 differential operators | used by B5, B8, B9 and B10 |
+| 11 | B6 resampling, CSG | depends only on B2; exact oracle for min/max operations |
+| 12 | B5 filters and morphology | used by B7, B8, B9 and B11 |
+| 13 | B9 advection, re-distancing, then T5 | B9 is used by T5 and B12, and the Enright benchmark is a standard oracle. T5 is small once B9 holds. |
+| 14 | B7 particles → level set | needs B5; used by B12 |
+| 15 | B10 Poisson | used by B11 and B12; starts with the `faer` wasm check |
+| 16 | B11 potential flow | small once B10 holds |
+| 17 | B8 mesh ↔ level set | highest risk, and fewer bricks depend on it (colliders for B12, meshing); can move earlier if a use needs meshes |
+| 18 | B12 solvers | only once the uses are decided (§5.4) |
 
 The GPU layout (§6) is an optional layer over B0 and B4. It can follow
-rank 5 without waiting for the rest of the toolkit. Tiling, native time and
-streaming are not in this order (§10).
+rank 9 without waiting for the rest of the toolkit. Tiling and streaming
+are not in this order (§11).
 
 From B2 to B9, each brick's acceptance also includes the cut, apply and
-glue test of §10.2.
+glue test of §11.2.
 
 **B0 and B1 are steps 2 and 3 of the plan and start now.** Nothing beyond
 them starts before this order is agreed.
 
-## 9. Risks that apply everywhere
+## 9. The time axis
+
+OpenVDB has no time (§1.8): a simulation is one file per frame, and every
+frame is a separate grid that shares nothing with its neighbours. voxelle
+makes time a native dimension of a **whole grid**, independent of any
+tiling. The time axis is a layer of its own, made of bricks T1–T5. It
+reaches parity first (reading a sequence of `.vdb` files) and then goes
+beyond OpenVDB: immutable versions, cheap snapshots, shared memory between
+frames, deltas, and deterministic evaluation at any instant.
+
+### 9.1 What it provides
+
+- **Immutable versions of a grid.** `grid.snapshot()` returns a `Version`:
+  an immutable, `Send + Sync` handle that is cheap to clone. The grid
+  stays mutable. Writes after the snapshot never show through it.
+- **Cheap snapshots through structural sharing.** A snapshot costs a
+  number of pointer copies proportional to the arena *blocks* (§9.2), not
+  to the voxels. Unchanged blocks stay shared between the grid and its
+  versions, and between consecutive frames.
+- **Deltas.** `diff(a, b)` returns the nodes, and through them the voxels,
+  that differ between two versions. Shared blocks are skipped without
+  being read, so the diff of two versions that differ by one leaf costs
+  one block's worth of work plus one pointer comparison per block.
+- **A sequence indexed by time.** Keyframes are versions at strictly
+  increasing instants (`f64` seconds). Each keyframe has the same tree
+  shape, background, class and transform. A transform that changes over
+  time is the grid's metadata per keyframe, in a later step if a producer
+  needs it.
+- **Evaluation at any instant, deterministic, with no global state.**
+  `seq.at(t)` returns a read-only view: the two neighbouring keyframes and
+  a weight `w ∈ [0, 1]` computed in f64 from `t`. Before the first
+  keyframe and after the last, the view clamps to the end keyframe. The
+  view gives `get`, `probe`, an accessor and sampling (B2), and can be
+  materialised into a grid.
+  - **Interpolation, first form: linear.** For f32, f64 and Vec3, the
+    value is `a + (b − a) · w`. The formula and its operation order are
+    fixed, so the result is the same bit for bit on every target. A voxel
+    is active at `t` if it is active in either keyframe; an inactive side
+    contributes its own value, the background where it has none.
+  - Other types (integers, bool, mask) take the nearest keyframe.
+  - **Second form, once B9 exists: interpolation by advection.** The
+    earlier keyframe is advected forward by `(t − t₀)` and the later one
+    backward by `(t₁ − t)`, both in the velocity field (a `vel` grid of the
+    sequence, or a field given by the caller). The two are then blended by
+    `w`. Each is computed in closed form from its own keyframe, never
+    accumulated from the previous instant. This is the form that keeps
+    level sets free of the holes and ghosts linear blending makes (§5.2).
+- **A `.vdb` sequence as a keyframe source.** Files are named with a frame
+  number pattern and timed by a rate. Each file is read by B1 *into an
+  edit of the previous frame* (§9.2, last point), so voxels that did not
+  change share memory with the previous frame. A frame is read only when
+  it is first needed.
+
+### 9.2 What the core must have for this, without a rewrite
+
+PR #1 was designed for it (`docs/00-design.md`, "Time and immutable
+versions"). This is what is there, and what changes:
+
+| Need | Today (PR #1) | Change (T1) |
+|---|---|---|
+| **Granularity of sharing** | Each level is one arena: flat `Vec`s of masks, values and child indices. | Each arena becomes **blocks of K nodes behind `Arc`**, K a power of two, fixed per level, and chosen by measurement. For leaves, 64 leaves of f32 is 128 KiB of values per block. A write first asks for exclusive access to its block, `Arc::make_mut`: a copy only if the block is shared, and only a reference-count check otherwise. |
+| **Identity of a node** | A node is `(level, u32 index)`, never a pointer. | Unchanged, and it is what makes this work. A version and the grid it was taken from name the same node by the same index, so a diff compares blocks by `Arc::ptr_eq`, then nodes inside the differing blocks. The accessor caches indices, not pointers, so its cache stays valid when a block is copied on write. |
+| **Cost of a clone** | A flat copy of every arena (`memcpy` of `Copy` data), proportional to the tree's size. | A copy of one `Arc` per block, plus the root map. The root map is small (one entry per 4096³ region) and is copied whole, or put behind an `Arc` if it ever shows in a measurement. |
+| **Free lists** | One per level, inside the tree. | One per version. A version never reuses a node index that is still live in another version's shared block, because reuse writes into its own copy of the block. |
+| **Writes that change nothing** | Already free on tiles: a write tested against a tile's state densifies nothing. | The same test before `make_mut` on a leaf. Setting a voxel to its current value then does not copy a shared block. A frame read as an edit of the previous one keeps the previous frame's blocks wherever its values are equal. |
+| **Topology operations** (prune, clear) | Free nodes into the tree's free list. | Unchanged in their results. They act on the grid's own blocks (copied on write), never on a version. |
+
+**The risk is the write path.** The design of PR #1 rejected `Arc`
+subtrees because a copy-on-write check on every write descent costs the
+insertion path. Blocks keep that cost to one reference-count read per
+write when nothing is shared. T1 is accepted only with a bench of the write
+and read paths, before and after, on the same machine: the bench against
+OpenVDB (step 6) is brought forward for this brick. A
+regression beyond a stated threshold sends the block size, or the
+design, back for review.
+
+### 9.3 The bricks of the time axis
+
+| # | Brick | Depends on | Size | Risk | Oracle | Acceptance |
+|---|---|---|---|---|---|---|
+| **T1** | **Shared arenas**: blocks behind `Arc`, copy on write, per-version free lists, `snapshot()` | PR #1 | 0.6–1 k | **medium**: touches the core's hot paths | none in OpenVDB. A model: one `BTreeMap` per version, property-tested over random sequences of writes, snapshots, prunes and clears | PR #1's tests and its 13 mutants unchanged. Every version reads exactly its model, whatever is written afterwards. A snapshot costs O(blocks) (measured). Unchanged blocks are shared (`Arc::ptr_eq` counts). Write and read benches before/after within the agreed threshold. |
+| **T2** | **Versions and deltas**: `Version`, `diff(a, b)`, memory accounting of shared versus owned bytes | T1 | 0.4–0.6 k | low | the model's diff | The diff equals the model's diff, voxel by voxel. Two identical versions diff in O(blocks) with no node read. The shared-bytes figure matches the blocks counted. |
+| **T3** | **Sequences and `at(t)`**: keyframes, the view at `t`, linear interpolation for f32, f64 and Vec3, nearest for the others, clamping, materialisation | T2, B2 (sampling at a world point) | 0.6–0.8 k | low | closed forms: fields linear in time are reproduced exactly at every `t`; a per-voxel CPU reference of the formula | Bit-exact against the reference. Same bytes native and wasm (a wasm test of the formula in CI). No global state: views from many threads at once. |
+| **T4** | **`.vdb` sequences as keyframes**: frame pattern and rate, lazy reading, each frame read as an edit of the previous | T3, B1 | 0.5–0.8 k | low–medium | the official reader, frame by frame (every frame bit-exact, as B1) | Every frame equal to B1 reading the same file alone. Memory of a CC0 animated sequence (§7.3) measured, shared and owned, against the sum of the frames read separately. |
+| **T5** | **Interpolation by advection** | T3, B9 | 0.3–0.5 k | medium (it inherits B9's) | B9's oracle for each advection, through the driver; closed-form cases (a uniform velocity moves a field by exactly `u·Δt` when that is a whole number of voxels) | Bit-exact on the closed forms. Deterministic across targets. Each instant computed from its keyframes alone (tested: evaluating `t` after `t′` gives the same bytes as evaluating `t` first). |
+
+### 9.4 Later, with tiles
+
+When tiling comes (§11), the time axis is meant to apply per tile without
+changing T1–T5. Each tile has its own versions, keyframes share instants
+across tiles, and the diff of a tile is what a stream sends. Nothing of
+that is designed here.
+
+## 10. Risks that apply everywhere
 
 - **No format specification.** The reader follows OpenVDB's sources as
   the specification. Reading them for the byte layout is fine: Apache-2.0,
@@ -700,7 +799,7 @@ them starts before this order is agreed.
   order puts first the bricks that unblock the most others, and each
   brick is useful on its own.
 
-## 10. Later: tiling, native time and integration
+## 11. Later: tiling and integration
 
 Tiling is a goal to keep in view, not the goal of the current work.
 
@@ -710,8 +809,7 @@ These are neither designed nor estimated here. They are taken up when
 tiling and volumetric 3D Tiles come up:
 
 - a tile layer: a tree, an f64 origin and a local frame per tile;
-- a native time axis, with frames as immutable versions that share
-  structure, tied to tiles;
+- what the time axis (§9) does per tile (§9.4);
 - tile formats, volumetric 3D Tiles, and streaming bricks in and out of
   the GPU layouts;
 - compatibility with tuile.
@@ -719,7 +817,7 @@ tiling and volumetric 3D Tiles come up:
 ### 10.2 What the current bricks must allow
 
 This lists no design, only the constraints that keep tiling possible later
-without rewriting B0–B12. Each claim was checked against the core of PR #1
+without rewriting B0–B12 or T1–T5. Each claim was checked against the core of PR #1
 and the format.
 
 | Requirement | Already guaranteed | Missing, and where it goes |

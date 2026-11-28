@@ -25,17 +25,24 @@ against OpenVDB as the oracle.
    active-mask and Blosc in Rust; half floats), wasm. It is compared
    bit-exactly with the official reader in a throwaway container. The
    samples are downloaded with pinned SHA-256s, never committed.
-3. Then the bricks of §8 of the study, in the agreed order, with the GPU
-   layout as an optional layer after B4. Tiling, native time and
-   integration are later (§10.1 of the study). The current bricks must
-   still allow them (§10.2): each brick from B2 to B9 is tested to give
-   the same bytes when the grid is cut into pieces with margins, processed
-   and glued back.
+3. Then, in the agreed order (study §8), the bricks B0–B12 and the time
+   axis T1–T5 (study §9). The time axis covers immutable versions, cheap
+   snapshots through `Arc` blocks, deltas, sequences with `at(t)`, `.vdb`
+   sequences as keyframes, and later interpolation by advection. It is
+   proposed right after B2: T1–T4 at ranks 4–7, before the writer and B4.
+   T5 comes with B9.
+4. The GPU layout follows B4, as an optional layer.
+5. The tile layer and integration come later (study §11.1). The current
+   bricks must still allow them (§11.2): each brick from B2 to B9 is
+   tested to give the same bytes when the grid is cut into pieces with
+   margins, processed and glued back.
 
 ## Decisions waiting for Laurent
 
-- **The order of the bricks** (study §8). Nothing beyond B0 and B1 starts
-  before it is agreed.
+- **The order of the bricks**, time axis included (study §8 and §9).
+  Nothing beyond B0 and B1 starts before it is agreed.
+- **The write-path threshold for T1** (study §9.2): the slowdown allowed
+  on writes when nothing is shared, to be set before T1 is measured.
 - **Which uses voxelle targets** (study §5.4). The answer decides whether
   the solver brick (B12) is built, and as which family:
   - reading and processing other tools' simulations only;
