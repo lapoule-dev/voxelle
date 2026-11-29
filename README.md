@@ -18,8 +18,12 @@ and compiles to `wasm32-unknown-unknown`.
 
 Status: the sparse core (`crates/voxelle`): a root map over two levels of
 internal nodes and 8³ leaf bricks, accessors with a path cache, iteration
-over active values, prune. See [`docs/00-design.md`](docs/00-design.md).
-Tiles, time, levels of detail and the GPU layout are not there yet.
+over active values, prune, and the value types of the `.vdb` format (half
+floats, vectors, bit-packed `bool`, value-less masks). See
+[`docs/00-design.md`](docs/00-design.md). Named grids (`crates/voxelle-grid`):
+class, vector type, f64 index-to-world maps checked against the reference
+library, typed metadata. File I/O, time, levels of detail and the GPU layout
+are not there yet.
 
 ## Tests
 

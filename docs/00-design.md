@@ -61,6 +61,16 @@ Why:
 - Child slots are 4 bytes instead of 8: an upper node is 32 768 × (4 + 4)
   bytes for `f32`, the size of the pointer-union layout, without the union.
 
+What this layout may cost, not measured:
+
+- Each step down the tree is an index into an arena: a base address, an
+  offset and a bounds check, where a pointer tree just dereferences. Cached
+  accessors make this rare, but random access with no cache pays it at every
+  level.
+- The `u32` indices cap each level at 2³² nodes.
+- Values and masks live in separate arrays. A node's data is spread over
+  several cache lines, where a pointer node keeps it together.
+
 Freed nodes (prune) go to a per-level free list and are reused by the next
 allocation; their stale contents are overwritten on reuse.
 
@@ -73,9 +83,29 @@ share at the granularity it needs (chunks of an arena) once it is measured.
 
 `V: Value` — `Copy + Default + Debug + Send + Sync`, with `same()`: equality
 used by prune. For floats it compares **bits**, so prune is lossless
-(`NaN` leaves collapse, `-0.0` never merges with `0.0`). Implemented for
-`f32`, `f64`, `bool` and the integers. Tolerance-based pruning (lossy) is not
-in this version.
+(`NaN` leaves collapse, `-0.0` never merges with `0.0`). Vectors compare
+component by component, by bits for floats. Tolerance-based pruning (lossy)
+is not in this version.
+
+Implemented for:
+
+- `f16` (`half`), `f32`, `f64`;
+- `glam`'s `Vec3`, `DVec3`, `IVec3`;
+- `bool` and the integers;
+- `Mask`, a value-less type whose tree holds only active states.
+
+These are the value types of the `.vdb` format's registered grids.
+
+Each value type names its leaf storage (`Value::Store`):
+
+- `Dense<V>`: one slot a voxel, for most types.
+- `Bits`: one bit a voxel, for `bool`. A 512-voxel leaf's values are
+  64 bytes, as the format stores them.
+- `Mask`: `Dense` of a zero-sized type, so no value bytes at all, in the
+  leaves or in the internal tiles.
+
+The storage is an associated type, not a runtime choice: the access path is
+unchanged for every type.
 
 ## Access and mutation
 
@@ -140,11 +170,11 @@ recursion). `active_voxel_count()` counts by popcount and tile volumes;
 | child link | pointer in a union with the tile value | byte offset in one buffer | `u32` index into a level arena |
 | mutable | yes | no (read-only, built once) | yes |
 | accessor | cached node pointers | cached node pointers | cached `(origin, index)` |
-| value types | many, incl. vectors, bool bit-packed, point data | many | scalars (`f32`…), `bool` not bit-packed |
+| value types | many, incl. vectors, bool bit-packed, point data | many | scalars, `f16`, `Vec3`/`DVec3`/`IVec3`, `bool` bit-packed, `Mask`; no point data |
 | prune | with tolerance | — | exact only |
 | threading | TBB-parallel tools | GPU | single-threaded (`Send + Sync`) |
 | out-of-core, delayed loading | yes | no | no |
 | tools (level sets, filters, CSG, meshing) | yes | some | no |
-| world transform, metadata | in the grid | in the grid | not in the core (tile layer) |
+| world transform, metadata | in the grid | in the grid | in `voxelle-grid`, not in the tree core |
 | file I/O | yes | own format | `.vdb` reader in `voxelle-vdb` (next step) |
 | GPU, time, LOD | no | GPU only | not yet; designed for (above) |

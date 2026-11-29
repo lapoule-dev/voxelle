@@ -88,7 +88,7 @@ impl PathCache {
 /// Read access to a tree through a cache of the last path taken.
 ///
 /// Many accessors can read one tree at once, on as many threads.
-pub struct Accessor<'a, V, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
+pub struct Accessor<'a, V: Value, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
     tree: &'a Tree<V, L2, L1, L0>,
     cache: PathCache,
 }
@@ -129,7 +129,7 @@ impl<'a, V: Value, const L2: u32, const L1: u32, const L0: u32> Accessor<'a, V, 
 }
 
 /// Read and write access to a tree through a cache of the last path taken.
-pub struct AccessorMut<'a, V, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
+pub struct AccessorMut<'a, V: Value, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
     tree: &'a mut Tree<V, L2, L1, L0>,
     cache: PathCache,
 }

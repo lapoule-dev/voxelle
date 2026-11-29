@@ -8,7 +8,8 @@
 //! bits `n * SIZE + i` of the level's mask words. Nodes are named by `u32`
 //! index, never by pointer.
 
-use crate::{mask, value::Value};
+use crate::mask;
+use crate::value::{Store, Value};
 
 /// One level of internal nodes: `2^(3 * LOG2)` slots each, every slot a
 /// child (an index into the level below) or a tile (a value and a state).
@@ -135,11 +136,12 @@ impl<V: Value, const LOG2: u32> InternalLevel<V, LOG2> {
     }
 }
 
-/// The leaves: `2^(3 * LOG2)` values and an active mask each.
+/// The leaves: `2^(3 * LOG2)` values and an active mask each. The values
+/// are kept by the value type's [`Store`].
 #[derive(Clone)]
-pub(crate) struct LeafLevel<V, const LOG2: u32> {
+pub(crate) struct LeafLevel<V: Value, const LOG2: u32> {
     value_mask: Vec<u64>,
-    values: Vec<V>,
+    values: V::Store,
     free: Vec<u32>,
 }
 
@@ -147,10 +149,10 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
     pub(crate) const SIZE: usize = 1 << (3 * LOG2);
     pub(crate) const WORDS: usize = Self::SIZE / 64;
 
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             value_mask: Vec::new(),
-            values: Vec::new(),
+            values: V::Store::default(),
             free: Vec::new(),
         }
     }
@@ -160,12 +162,12 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
         let fill = if active { !0 } else { 0 };
         if let Some(n) = self.free.pop() {
             let (s, w) = (n as usize * Self::SIZE, n as usize * Self::WORDS);
-            self.values[s..s + Self::SIZE].fill(value);
+            self.values.fill(s, Self::SIZE, value);
             self.value_mask[w..w + Self::WORDS].fill(fill);
             return n;
         }
         let n = u32::try_from(self.value_mask.len() / Self::WORDS).expect("more than u32::MAX leaves");
-        self.values.resize(self.values.len() + Self::SIZE, value);
+        self.values.grow(Self::SIZE, value);
         self.value_mask.resize(self.value_mask.len() + Self::WORDS, fill);
         n
     }
@@ -176,7 +178,7 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
 
     #[inline]
     pub(crate) fn value(&self, n: u32, i: usize) -> V {
-        self.values[n as usize * Self::SIZE + i]
+        self.values.get(n as usize * Self::SIZE + i)
     }
 
     #[inline]
@@ -187,7 +189,7 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
     #[inline]
     pub(crate) fn set(&mut self, n: u32, i: usize, value: V, active: bool) {
         let g = n as usize * Self::SIZE + i;
-        self.values[g] = value;
+        self.values.set(g, value);
         mask::put(&mut self.value_mask, g, active);
     }
 
@@ -203,10 +205,9 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
         if !mask::all(m, active) {
             return None;
         }
-        let s = n as usize * Self::SIZE;
-        let values = &self.values[s..s + Self::SIZE];
-        let first = values[0];
-        values.iter().all(|v| v.same(&first)).then_some((first, active))
+        self.values
+            .uniform(n as usize * Self::SIZE, Self::SIZE)
+            .map(|v| (v, active))
     }
 
     pub(crate) fn live(&self) -> usize {
@@ -214,6 +215,6 @@ impl<V: Value, const LOG2: u32> LeafLevel<V, LOG2> {
     }
 
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.value_mask.capacity() * 8 + self.values.capacity() * size_of::<V>() + self.free.capacity() * 4
+        self.value_mask.capacity() * 8 + self.values.heap_bytes() + self.free.capacity() * 4
     }
 }

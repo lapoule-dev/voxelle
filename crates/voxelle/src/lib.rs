@@ -38,4 +38,9 @@ pub use accessor::{Accessor, AccessorMut};
 pub use coord::{Coord, CoordBBox};
 pub use iter::{Active, ActiveIter};
 pub use tree::{Stats, Tree};
-pub use value::Value;
+pub use value::{Bits, Dense, Mask, Store, Value};
+
+/// The vector types voxels can hold (`Vec3`, `DVec3`, `IVec3`).
+pub use glam;
+/// The half-precision float voxels can hold (`f16`).
+pub use half;

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[package]
+name = "voxelle-grid"
+description = "Named grids over a voxelle tree: class, vector type, transform (f64 maps) and typed metadata."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+voxelle.workspace = true
+glam.workspace = true
+half.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
