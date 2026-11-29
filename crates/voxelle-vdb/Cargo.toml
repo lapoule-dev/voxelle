@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[package]
+name = "voxelle-vdb"
+description = "A reader of the .vdb file format for voxelle grids, in pure Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+voxelle.workspace = true
+voxelle-grid.workspace = true
+glam.workspace = true
+half.workspace = true
+flate2.workspace = true
+lz4_flex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

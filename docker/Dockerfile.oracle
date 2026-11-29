@@ -38,9 +38,10 @@ ARG OPENVDB_COMMIT=ecae2bda85744412b0cd47e1b8e1e4e76beb7b88
 COPY . /oracle
 RUN mkdir -p /out && cd /oracle \
     && for f in *.cpp; do \
-         g++ -std=c++17 -O2 -ffp-contract=off -o "/usr/local/bin/oracle-${f%.cpp}" "$f" -lopenvdb -ltbb; \
+         g++ -std=c++20 -O2 -ffp-contract=off -o "/usr/local/bin/oracle-${f%.cpp}" "$f" -lopenvdb -ltbb; \
        done \
     && oracle-maps > /out/maps.txt \
+    && mkdir -p /out/vdb && oracle-vdb /out/vdb > /out/vdb.txt \
     && echo "openvdb ${OPENVDB_COMMIT}" > /out/oracle.txt \
     && g++ --version | sed -n 1p >> /out/oracle.txt
 

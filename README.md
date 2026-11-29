@@ -22,8 +22,10 @@ over active values, prune, and the value types of the `.vdb` format (half
 floats, vectors, bit-packed `bool`, value-less masks). See
 [`docs/00-design.md`](docs/00-design.md). Named grids (`crates/voxelle-grid`):
 class, vector type, f64 index-to-world maps checked against the reference
-library, typed metadata. File I/O, time, levels of detail and the GPU layout
-are not there yet.
+library, typed metadata. The `.vdb` reader (`crates/voxelle-vdb`): versions 222–225,
+every compression (Blosc in Rust), half floats, instances, an optional clip
+box, checked bit for bit against the reference library. Writing `.vdb`,
+time, levels of detail and the GPU layout are not there yet.
 
 ## Tests
 
