@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1.10
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The oracle: the reference library (OpenVDB, pinned below) built from
+# source, and the test-only drivers of oracle/ that call it. Run on the
+# builder by scripts/oracle-on-builder.sh; its output is files, not an
+# image. Nothing here is a dependency of voxelle: the outputs are committed
+# as test fixtures, with this file and the pinned commit that made them.
+
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS openvdb
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       ca-certificates git build-essential cmake libtbb-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# OpenVDB 14.0.0 (tag v14.0.0).
+ARG OPENVDB_COMMIT=ecae2bda85744412b0cd47e1b8e1e4e76beb7b88
+ARG JOBS=4
+RUN git init -q /src/openvdb && cd /src/openvdb \
+    && git fetch -q --depth 1 https://github.com/AcademySoftwareFoundation/openvdb.git "${OPENVDB_COMMIT}" \
+    && git checkout -q FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "${OPENVDB_COMMIT}" \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+       -DCMAKE_CXX_FLAGS="-ffp-contract=off" \
+       -DOPENVDB_BUILD_BINARIES=ON -DOPENVDB_BUILD_VDB_PRINT=ON \
+       -DOPENVDB_BUILD_NANOVDB=OFF -DOPENVDB_BUILD_PYTHON_MODULE=OFF \
+       -DOPENVDB_BUILD_UNITTESTS=OFF -DOPENVDB_BUILD_DOCS=OFF \
+       -DUSE_ZSTD=OFF -DUSE_CCACHE=OFF \
+    && cmake --build build -j "${JOBS}" \
+    && cmake --install build \
+    && ldconfig \
+    && rm -rf build
+
+FROM openvdb AS run
+ARG OPENVDB_COMMIT=ecae2bda85744412b0cd47e1b8e1e4e76beb7b88
+COPY . /oracle
+RUN mkdir -p /out && cd /oracle \
+    && for f in *.cpp; do \
+         g++ -std=c++17 -O2 -ffp-contract=off -o "/usr/local/bin/oracle-${f%.cpp}" "$f" -lopenvdb -ltbb; \
+       done \
+    && oracle-maps > /out/maps.txt \
+    && echo "openvdb ${OPENVDB_COMMIT}" > /out/oracle.txt \
+    && g++ --version | sed -n 1p >> /out/oracle.txt
+
+FROM scratch
+COPY --from=run /out /

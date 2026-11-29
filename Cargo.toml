@@ -3,7 +3,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/voxelle"]
+members = ["crates/voxelle", "crates/voxelle-grid"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,4 +14,7 @@ repository = "https://github.com/lapoule-dev/voxelle"
 authors = ["lapoule.dev"]
 
 [workspace.dependencies]
+glam = "0.34"
+half = "2.7"
+voxelle = { path = "crates/voxelle", version = "0.1.0" }
 proptest = "1"

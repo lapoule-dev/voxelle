@@ -53,7 +53,7 @@ impl Path for NoPath {
 /// voxels per axis; the default 5-4-3 makes leaves of 8³ voxels, lower
 /// nodes of 128³ and upper nodes of 4096³.
 #[derive(Clone)]
-pub struct Tree<V, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
+pub struct Tree<V: Value, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
     pub(crate) background: V,
     pub(crate) root: BTreeMap<Coord, RootSlot<V>>,
     pub(crate) upper: InternalLevel<V, L2>,

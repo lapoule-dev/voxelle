@@ -12,6 +12,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+glam.workspace = true
+half.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

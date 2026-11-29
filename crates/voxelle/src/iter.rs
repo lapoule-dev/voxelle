@@ -45,7 +45,7 @@ struct Cursor {
 
 /// The iterator of [`Tree::iter_active`]: active voxels and tiles in tree
 /// order (root map order, then slot order, x-major), without allocating.
-pub struct ActiveIter<'a, V, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
+pub struct ActiveIter<'a, V: Value, const L2: u32 = 5, const L1: u32 = 4, const L0: u32 = 3> {
     tree: &'a Tree<V, L2, L1, L0>,
     root: btree_map::Iter<'a, Coord, RootSlot<V>>,
     upper: Option<Cursor>,
