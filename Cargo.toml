@@ -3,7 +3,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/voxelle", "crates/voxelle-grid"]
+members = ["crates/voxelle", "crates/voxelle-grid", "crates/voxelle-vdb"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,8 @@ glam = "0.34"
 half = "2.7"
 voxelle = { path = "crates/voxelle", version = "0.1.0" }
 proptest = "1"
+voxelle-grid = { path = "crates/voxelle-grid", version = "0.1.0" }
+# zlib streams, pure Rust (miniz_oxide backend).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# LZ4 blocks for Blosc frames, safe decoding only.
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-decode", "safe-encode", "checked-decode"] }

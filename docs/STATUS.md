@@ -17,14 +17,30 @@ never a dependency). The plan and the bricks are in the study,
 | CI on the `voxelle-linux` runners | #3 | merged |
 | study: OpenVDB as the target | #2 | merged |
 | B0 — value types, grids, transforms, metadata | #4 | in review |
+| B1 — the `.vdb` reader (`voxelle-vdb`) | #5 | in review, stacked on #4 |
 
-## Next
+## B1, and next
 
-- **B1**: the `.vdb` reader (`voxelle-vdb`). Versions 221–225, with none,
-  zip, active-mask and Blosc compression (Blosc in Rust) and half floats.
-  Positioned reads, an optional box, fuzzed. Compared bit for bit with the
-  reference reader in the oracle container.
-- Nothing else starts before Laurent agrees the order of the bricks.
+- B1 reads versions 222–225 (OpenVDB 3.x onwards). It handles every
+  compression (none, zip, active mask, Blosc with LZ4, the Blosc decoder in
+  Rust), half floats, the ten grid types, every map, every metadata type,
+  instances, files with grid offsets, and streams without them.
+  - A read is positioned: one grid, by its offset.
+  - An optional index box clips the read, with the reference's semantics:
+    outside the box is inactive background. Leaf buffers outside the box
+    are skipped by their sizes, unread.
+  - Refused with a clear error, because no fixture exercises them:
+    versions below 222, BloscLZ frames, bit-shuffled frames, point grids,
+    and grid types other than the ten.
+  - Each of the 18 fixtures written by OpenVDB 14 is checked against what
+    OpenVDB reads back, on every grid and every clipped read:
+    - the exact node structure and every value;
+    - every metadata item;
+    - the map parameters, bit for bit.
+  - Damaged files are fuzzed and give an error or a grid, never a panic.
+  - Not done yet: writing `.vdb` (T1), real production files, delayed
+    loading.
+- **Next brick**: nothing starts before Laurent agrees the order.
 
 ## Decisions waiting for Laurent
 

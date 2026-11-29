@@ -26,6 +26,7 @@
 #![warn(missing_docs)]
 
 mod accessor;
+mod build;
 mod coord;
 mod iter;
 mod mask;
@@ -35,6 +36,7 @@ mod tree;
 mod value;
 
 pub use accessor::{Accessor, AccessorMut};
+pub use build::{BuildError, LeafId, LowerId, NodeVisitor, TreeBuilder, UpperId};
 pub use coord::{Coord, CoordBBox};
 pub use iter::{Active, ActiveIter};
 pub use tree::{Stats, Tree};
